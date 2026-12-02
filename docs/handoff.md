@@ -27,14 +27,9 @@
 
 ## 3. 次セッション開始時の手順
 
-1. `/home/user/build/env.sh` が存在しない場合（コンテナ再起動後）は次を実行する（詳細は `REF:docs/developers.md` §2.2）:
-   ```bash
-   bash scripts/bootstrap-toolchain.sh
-   git fetch origin <現在のブランチ名>
-   git reset --mixed FETCH_HEAD
-   ```
-2. ドキュメント規則を確認する:
+1. ドキュメント規則を確認する:
    ```bash
    python3 docs/script/verify-docs.py
    ```
+2. 必要なツールチェーンが無ければ PyPI / npm から導入する（詳細は `REF:docs/developers.md` §2.2）。
 3. `REF:docs/plans.md` に従い、次のマイルストーンの実装を進める。

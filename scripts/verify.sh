@@ -11,7 +11,6 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-BUILD_DIR="${BUILD_DIR:-$HOME/build}"
 
 QUICK=0; FIX=0
 for arg in "$@"; do
@@ -45,12 +44,6 @@ run() {  # run <名前> <コマンド...>
     fi
     names+=("$name"); statuses+=("$status"); times+=("$((ended - started))")
 }
-
-# --- ツールチェーン ---------------------------------------------------------
-if [ -f "$BUILD_DIR/env.sh" ]; then
-    # shellcheck disable=SC1091
-    . "$BUILD_DIR/env.sh"
-fi
 
 if [ "$FIX" = 1 ]; then
     head_ "自動フォーマット"

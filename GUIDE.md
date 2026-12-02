@@ -109,42 +109,27 @@ Arenaサンドボックスから外部通信が可能なのは6ホストのみ�
 - `objects.githubusercontent.com`（GitHub Releases のアセット）
 - その他の独自ホスト
 
-#### 解決策：Git Blob 方式
+#### 対処：PyPI / npm から直接導入する
 
-到達できないホストから取得すべきバイナリは、GitHub Actions で取得して Git Blob に保存する：
+制限されているのは「配布元への到達」であり、ツールの導入そのものではない。PyPI と npm には到達できるため、ビルド済みバイナリを wheel や npm パッケージとして公開しているものは、そのまま導入できる。
 
-1. `.github/workflows/sandbox-tools.yml` で取得ジョブを定義
-2. 取得したアーカイブを base64 エンコードして `gh api` で Git Blob に POST
-3. PR コメントに `blob=<SHA>` と `sha256=<HASH>` を記録
-4. サンドボックス側で `gh api repos/$REPO/git/blobs/$BLOB_SHA --jq .content | base64 -d` で取り出し
+- 言語ツールチェーン（例: Rust）は PyPI の wheel から展開できる
+- CLI ツール（例: `cargo-nextest`, `just`, `ripgrep`）は `astral-dev-toolchain-*` として wheel 配布されている
 
-この方式の利点：
-- `api.github.com` は到達可能なので、サンドボックスから取得できる
-- SHA256 で完全性を検証できる
-- どのブランチの履歴も汚さない（unreachable blob）
+具体的な手順は `REF:docs/developers.md` §2.2 を参照。
 
-### 3.2 スナップショットの制約
+GitHub Actions でアセットを取得して Git Blob や専用ブランチに退避し、サンドボックス側で展開する遠回りな経路は、PyPI / npm で入手できるものについては不要である。
+
+### 3.2 成果物サイズの上限
 
 | 制約 | 対策 |
 |---|---|
-| 128MB / 10,000ファイルの上限 | 大きな成果物は `/home/user/build/` や除外ディレクトリに配置 |
+| 128MB / 10,000ファイルの上限 | 大きな成果物はリポジトリ外（`/tmp/` 等）や除外ディレクトリに配置 |
 | 除外ディレクトリ名の利用 | `target/`, `dist/`, `build/`, `node_modules/`, `.cache/` 等は永続化されない |
-| `/home/user/build/` の消滅 | コンテナ再起動時に消える → `bootstrap-toolchain.sh` で再展開 |
 
-### 3.3 コンテナ再起動への対処
+ツールチェーンの展開先をリポジトリ内にしないこと。ターン終了時の変更は自動的に保存されるため、変更を残す目的で毎回コミットする必要はない（レビューと CI のために区切りでコミットする）。
 
-セッションが長くなるとコンテナが再起動し、以下の状態になる：
-- `/home/user/build/` が消える
-- `.git/refs/heads/...` が古い状態に戻る
-
-**復旧手順**：
-```bash
-bash scripts/bootstrap-toolchain.sh
-git fetch origin <現在のブランチ名>
-git reset --mixed FETCH_HEAD
-```
-
-### 3.4 `gh pr edit` の回避
+### 3.3 `gh pr edit` の回避
 
 `gh pr edit` は GraphQL の Classic Projects 廃止エラーで失敗する場合がある。代替として REST API を直接呼ぶ：
 
@@ -286,32 +271,7 @@ PR テンプレート（`.github/pull_request_template.md`）は、LLMがPRを�
 3. `docs/designs/overview.md` に対応する設計を記述
 4. `docs/developers.md` をプロジェクト固有の情報に調整
 5. `.github/workflows/ci.yml` の lint / test / build をプロジェクト固有のコマンドに置換
-6. `scripts/bootstrap-toolchain.sh` をプロジェクトのツールチェーンに合わせて調整
-7. **技術スタックの環境整備**: `dependencies/` ディレクトリを参照（後述）
-
-### 7.1.1 `dependencies/` の扱い
-
-`dependencies/` には各技術スタック固有の環境整備ドキュメントとスクリプトが含まれている（詳細は `REF:dependencies/STRATEGY.md`）。
-
-プロジェクトで使用する技術スタックに応じて以下を行う：
-
-- **Rust を使う場合**: `dependencies/rust/` のファイルをプロジェクトに移動する
-  ```bash
-  cp dependencies/rust/bootstrap-rust.sh scripts/bootstrap-rust.sh
-  cp dependencies/rust/toolchain-export.yml .github/workflows/toolchain-export.yml
-  cp dependencies/rust/toolchain.env .github/toolchain.env
-  # dependencies/rust/README.md の内容を docs/add-dependencies.md に追記してもよい
-  ```
-  詳しい手順は `dependencies/rust/README.md` を参照すること。
-
-- **Rust を使わない場合**: `dependencies/rust/` を削除して問題ない
-  ```bash
-  rm -rf dependencies/rust/
-  ```
-
-- **他の技術スタックが必要な場合**: `dependencies/STRATEGY.md` の手順に従って新しい `dependencies/<stack>/` を追加する
-
-`dependencies/` のファイルはテンプレート利用時の参考情報であり、プロジェクトに統合後は `dependencies/` ディレクトリごと削除しても問題ない。
+6. **技術スタックの導入**: 言語ツールチェーンは PyPI / npm から直接導入する（`REF:docs/developers.md` §2.2）
 
 ### 7.2 LLMエージェントへの指示
 
@@ -373,12 +333,7 @@ Arena.ai で開発を開始する際、以下の情報をプロンプトに含�
 - `docs/history.md` に `[HIST-TAG: ...]` 形式でタグ付け
 - `grep` で検索可能な構造により、LLMが自律的に参照できる
 
-### 9.3 ツールチェーンの復旧
-
-- `scripts/bootstrap-toolchain.sh` でワンコマンド復旧
-- Git Blob 方式で外部依存を管理
-
-### 9.4 PR の競合
+### 9.3 PR の競合
 
 - こまめなコミット & プッシュ
 - `scripts/verify.sh` でローカル検証を徹底

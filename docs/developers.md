@@ -58,25 +58,20 @@ docs/
 - **言語・ツール**: プロジェクトの依存関係に応じて調整すること
 - **ビルドツール**: 上記に同じ
 
-### 2.2 Arena サンドボックス環境でのツールチェーン復旧
+### 2.2 Arena サンドボックス環境でのツールチェーン導入
 
-Arena サンドボックスには初期状態で目的のツールチェーンが入っていない場合がある。外部通信が制限されているため、以下の手順でツールチェーンを展開する。
+Arena サンドボックスには初期状態で言語ツールチェーンが入っていないことがある。外部配布元（`static.rust-lang.org`, `crates.io` 等）へは到達できないが、PyPI と npm へは到達できる。そのため、**ビルド済みバイナリを wheel / npm パッケージとして配布しているものを直接導入する**。
 
-**プロジェクトの技術スタックに応じた復旧手順**:
-- Rust を使用する場合: `dependencies/rust/README.md` の手順に従う（`scripts/bootstrap-rust.sh` を配置済みであること）
-- その他の技術スタック: `dependencies/` 内の該当ディレクトリを参照（存在しない場合はプロジェクト固有の手順を記述すること）
+- 言語ツールチェーン: PyPI の wheel として配布されているものを `pip3 install` で展開する（例: Rust 1.97.0 のツールチェーンが導入可能なことを 2026-12 に確認済み）
+- 補助ツール: `astral-dev-toolchain-*`（`cargo-nextest`, `just`, `ripgrep`, `cargo-deny` 等）が wheel 配布されている
 
-1. **ツールチェーンの展開**:
-   ```bash
-   bash scripts/bootstrap-toolchain.sh   # 汎用スクリプト（プロジェクト側で調整）
-   # または
-   bash scripts/bootstrap-rust.sh         # Rust 用（dependencies/rust/ から移動）
-   ```
-2. **各コマンド実行時の環境有効化**:
-   `bash` ツール呼び出しは毎回新しいシェルで起動するため、コマンドを実行する際は必ず先頭に環境有効化コマンドを付ける。
-   ```bash
-   . /home/user/build/env.sh && <コマンド>
-   ```
+分割された wheel（`...-data1` 〜 `-dataN` のような補助パッケージ）の場合は、各部分を連結してから展開する。
+
+展開先はリポジトリ外（`/tmp/` 等）に置き、使うコマンドの先頭で環境変数を設定する。`bash` ツール呼び出しは毎回新しいシェルで起動するため、環境変数は引き継がれない。
+
+```bash
+export PATH=/tmp/rust/prefix/bin:$PATH && cargo build
+```
 
 ---
 
@@ -96,7 +91,6 @@ project-root/
 │   ├── specifications/        # 純粋な仕様書
 │   └── designs/               # 対応する設計書
 ├── scripts/
-│   ├── bootstrap-toolchain.sh # サンドボックス用ツールチェーン展開
 │   └── verify.sh              # コミット前の一括検証スクリプト
 ├── src/                       # ソースコード
 └── tests/                     # テスト
@@ -141,19 +135,10 @@ project-root/
 
 1. **通信ホワイトリスト**：
    - サンドボックスから外部通信が可能なホストは `github.com`, `codeload.github.com`, `api.github.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org` の 6 つに限定される。
-   - 公式配布元（各種レジストリ、GitHub Releases のアセット等）には直接到達できないため、新しい依存やバイナリがどうしても必要な場合は GitHub Actions ワークフロー経由で取得し、Git Blob や専用ブランチに退避する。詳細は `REF:docs/add-dependencies.md` を参照。
-2. **コンテナ再起動とスナップショットの挙動**：
-   - セッションが長くなるとターン間でサンドボックスのコンテナが再起動することがある。
-   - スナップショットで永続化されるのはリポジトリの作業ツリー配下のみであり、除外ディレクトリ（`target/`, `dist/`, `build/`, `node_modules/`, `.cache/` 等）および `/home/user/build/` は消える。
-   - コンテナ再起動時は `.git/refs/heads/...` が古い状態に戻ることがあるため、必ず次の手順で復旧する：
-     ```bash
-     bash scripts/bootstrap-toolchain.sh
-     git fetch origin <現在のブランチ名>
-     git reset --mixed FETCH_HEAD
-     ```
-3. **パッチセット上限（128MB / 10,000 ファイル）**：
-   - ターン終了時の累積成果物スナップショットには約 128MB または 10,000 ファイルの上限がある。大きな一時ファイルや成果物は必ず `/home/user/build/` または `/tmp/`、もしくは除外ディレクトリ名（`target/`, `dist/` 等）の下に置き、リポジトリ内の追跡対象外パスに放置しない。
-4. **GitHub CLI（`gh`）での PR 更新**：
+   - 公式配布元（`crates.io`, `static.rust-lang.org`, GitHub Releases のアセット等）には直接到達できない。ビルド済みバイナリは PyPI / npm から導入する（§2.2）。
+2. **パッチセット上限（128MB / 10,000 ファイル）**：
+   - ターン終了時の累積成果物スナップショットには約 128MB または 10,000 ファイルの上限がある。大きな一時ファイルや成果物は必ず `/tmp/` または除外ディレクトリ名（`target/`, `dist/`, `build/`, `node_modules/` 等）の下に置き、リポジトリ内の追跡対象外パスに放置しない。
+3. **GitHub CLI（`gh`）での PR 更新**：
    - `gh pr edit` は GitHub 側の Classic Projects 廃止エラーで失敗することがあるため、PR のタイトルや本文を更新する際は REST API を直接呼ぶ：
      ```bash
      gh api repos/<owner>/<repo>/pulls/<PR番号> -X PATCH --input - <<'JSON'
